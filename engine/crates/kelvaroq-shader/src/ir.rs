@@ -539,7 +539,7 @@ pub(crate) fn without_early_outs(p: &Program) -> Option<Program> {
     strip(p, which)
 }
 
-fn strip(p: &Program, mut which: Vec<usize>) -> Option<Program> {
+pub(crate) fn strip(p: &Program, mut which: Vec<usize>) -> Option<Program> {
     let asked = which.len();
     which.retain(|&b| way_out(p, b));
     if which.len() < asked {

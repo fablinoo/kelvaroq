@@ -1,7 +1,7 @@
 // Copyright (C) 2026 the Kelvaroq contributors.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use super::{Translator, current, next};
+use super::{HostShader, ShaderError, Translator, current, next};
 use std::panic::{UnwindSafe, catch_unwind, resume_unwind};
 use std::sync::OnceLock;
 
@@ -33,6 +33,21 @@ const PRODUCERS: &[u64] = &[
 ];
 
 const RULE: &[u8] = b"terrain producer EXECZ vote";
+const GROUP_RULE: &[u8] = b"terrain and terrain shadow point transforms v1";
+
+fn groups() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = enabled() && requested(std::env::var("KELVAROQ_TERRAIN_GROUPS").ok().as_deref(), false);
+        tracing::info!(on, "terrain: grouped point transforms (KELVAROQ_TERRAIN_GROUPS)");
+        on
+    })
+}
+
+fn grouped(translator: Translator, container: &[u8]) -> bool {
+    translator == Translator::Current && groups() && current::emit::host_uses_wave32()
+        && current::emit::terrain::producer(container)
+}
 
 fn requested(value: Option<&str>, global: bool) -> bool {
     !global
@@ -69,18 +84,28 @@ fn producer(digest: &[u8; 32]) -> bool {
     PRODUCERS.binary_search(&hash).is_ok()
 }
 
-pub(super) fn rules(selected: bool, base: [u8; 32]) -> [u8; 32] {
-    if !selected {
+pub(super) fn rules(translator: Translator, container: &[u8], base: [u8; 32]) -> [u8; 32] {
+    let selected = selected(container);
+    let together = grouped(translator, container);
+    if !selected && !together {
         return base;
     }
     let mut h = blake3::Hasher::new();
-    h.update(RULE);
+    if selected {
+        h.update(RULE);
+    }
+    if together {
+        h.update(GROUP_RULE);
+    }
     h.update(&base);
     *h.finalize().as_bytes()
 }
 
 pub(in crate::pipeline) fn feed_context(h: &mut blake3::Hasher) {
     feed(h, enabled());
+    if groups() {
+        h.update(GROUP_RULE);
+    }
 }
 
 fn feed(h: &mut blake3::Hasher, active: bool) {
@@ -92,12 +117,19 @@ fn feed(h: &mut blake3::Hasher, active: bool) {
     }
 }
 
-pub(super) fn translate<T>(
+pub(super) fn translate(
     translator: Translator,
-    selected: bool,
-    f: impl FnOnce() -> T + UnwindSafe,
-) -> T {
-    if !selected {
+    container: &[u8],
+    f: impl FnOnce() -> Result<HostShader, ShaderError> + UnwindSafe,
+) -> Result<HostShader, ShaderError> {
+    if grouped(translator, container)
+        && let Some(shader) = current::emit::terrain::translate(container)
+    {
+        tracing::info!(hash = %&blake3::hash(container).to_hex()[..16], "terrain: translated grouped point transform");
+        return Ok(shader);
+    }
+    // Keep the original scalar-load hoist for the unmodified variants.
+    if !selected(container) {
         return f();
     }
     let run = || catch_unwind(f);
