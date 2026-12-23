@@ -1007,6 +1007,7 @@ struct Hosted {
     placed: std::sync::atomic::AtomicBool,
     evented: std::sync::atomic::AtomicBool,
     host_written: std::sync::atomic::AtomicBool,
+    hair_colour: std::sync::atomic::AtomicBool,
     locked: std::sync::atomic::AtomicBool,
     casts: Box<[u32]>,
     used: std::sync::atomic::AtomicU64,
@@ -2039,6 +2040,44 @@ pub(crate) fn host_wrote(this: This) -> bool {
     !this.is_null() && resource(this).host.host_written.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+// Keep the tag on the title object. It survives host texture recreation but
+// cannot follow a released resource's address to an unrelated allocation.
+pub(crate) fn mark_hair_colour(id: usize) {
+    let live = textures();
+    if live.contains(&id) {
+        resource(id as This).host.hair_colour.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn is_hair_colour(this: This) -> bool {
+    !this.is_null() && resource(this).host.hair_colour.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[test]
+fn hair_colour_tag_belongs_only_to_a_live_texture() {
+    let make = |address| {
+        let desc = ResourceDesc {
+            dimension: 3, alignment: 0, width: 64, height: 150, depth_or_array_size: 1,
+            mip_levels: 1, format: 28, sample_count: 1, sample_quality: 0, layout: 0, flags: 0,
+        };
+        let heap = HeapProperties { kind: 1, cpu_pages: 0, pool: 0, creation_nodes: 1, visible_nodes: 1 };
+        new_resource(desc, heap, 0, Backing::Address(address), 0, std::ptr::null(), &[])
+    };
+    let mut bytes = vec![0u8; 256 * 150];
+    let first = make(bytes.as_mut_ptr());
+    let id = std::ptr::from_ref(&*first) as usize;
+    mark_hair_colour(id);
+    assert!(!is_hair_colour(id as This));
+    textures().insert(id);
+    mark_hair_colour(id);
+    assert!(is_hair_colour(id as This));
+    drop(first);
+    assert!(!textures().contains(&id));
+    let next = make(bytes.as_mut_ptr());
+    assert!(!is_hair_colour(std::ptr::from_ref(&*next).cast()));
+    assert!(!is_hair_colour(std::ptr::null()));
+}
+
 pub(crate) fn note_host_written(this: This) -> bool {
     !this.is_null() && !resource(this).host.host_written.swap(true, std::sync::atomic::Ordering::Relaxed)
 }
@@ -2391,6 +2430,7 @@ fn new_resource(
             placed: std::sync::atomic::AtomicBool::new(false),
             evented: std::sync::atomic::AtomicBool::new(false),
             host_written: std::sync::atomic::AtomicBool::new(false),
+            hair_colour: std::sync::atomic::AtomicBool::new(false),
             locked: std::sync::atomic::AtomicBool::new(false),
             casts: casts.into(),
             used: std::sync::atomic::AtomicU64::new(0),
