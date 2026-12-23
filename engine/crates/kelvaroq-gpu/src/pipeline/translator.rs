@@ -272,7 +272,7 @@ impl Translator {
             Translator::Next => next::emit::rules_for(container),
         };
         let rules = shadow_tiles::rules(shadow_tiles::selected(self, container), rules);
-        let rules = terrain::rules(terrain::selected(container), rules);
+        let rules = terrain::rules(self, container, rules);
         let rules = temporal::rules(temporal::selected(container), rules);
         super::amd::rules(self, current::emit::amd_profile(), rules)
     }
@@ -300,7 +300,7 @@ impl Translator {
         {
             return Ok(shader);
         }
-        terrain::translate(self, terrain::selected(container), || match self {
+        terrain::translate(self, container, || match self {
             Translator::Current => current::emit::translate(container),
             Translator::Next => next::emit::translate(container)
                 .map(convert::host_shader)
@@ -310,7 +310,7 @@ impl Translator {
     }
 
     pub(crate) fn translate_quad_masked(self, container: &[u8]) -> Result<HostShader, ShaderError> {
-        terrain::translate(self, terrain::selected(container), || match self {
+        terrain::translate(self, container, || match self {
             Translator::Current => current::emit::translate_quad_masked(container),
             Translator::Next => next::emit::translate_quad_masked(container)
                 .map(convert::host_shader)

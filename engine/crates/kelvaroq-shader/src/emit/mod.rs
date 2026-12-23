@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod alike;
+pub mod terrain;
 #[cfg(test)]
 mod alike_tests;
 #[cfg(test)]
