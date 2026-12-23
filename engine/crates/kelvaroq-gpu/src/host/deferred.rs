@@ -162,6 +162,47 @@ impl Drop for Deferred {
     }
 }
 
+fn fill_source(src: *const u8, len: usize) -> *const u8 {
+    use crate::memory::streamed::card_pieces::{Reader, readable};
+    readable(src as u64, len as u64, Reader::Fill) as *const u8
+}
+
+fn fill_upload(dst: *mut u8, src: *const u8, len: usize, from: StepFrom) {
+    #[cfg(feature = "diagnostics")]
+    {
+        use crate::diag::copy_counts::{C, add};
+        add(C::Copies, 1);
+        add(C::CopyBytes, len as u64);
+    }
+    #[cfg(not(feature = "diagnostics"))]
+    let _ = from;
+    let read = crate::memory::safe_copy::step();
+    copy_mapped(dst, src, len, false);
+    crate::host::fill_way(crate::host::FILL_ON_CPU);
+    #[cfg(feature = "diagnostics")]
+    crate::memory::safe_copy::count_step(from, read.how(), len);
+    drop(read);
+}
+
+// Snapshot CPU data into the recording list's own upload allocation.
+// Nothing is queued to overwrite it at submission.
+pub(crate) fn snapshot_footprint(dst: *mut u8, src: *const u8, len: usize) {
+    fill_upload(dst, fill_source(src, len), len, StepFrom::FillFootprint);
+}
+
+#[test]
+fn hair_snapshot_survives_source_reuse_before_submission() {
+    let mut rows = vec![0x38u8; 256 * 150];
+    rows[256..512].fill(0xd7);
+    let mut upload = vec![0u8; rows.len()];
+    snapshot_footprint(upload.as_mut_ptr(), rows.as_ptr(), rows.len());
+    rows.rotate_left(256);
+    assert_eq!(rows[0], 0xd7);
+    assert_eq!(&upload[..256], &[0x38; 256]);
+    assert_eq!(&upload[256..512], &[0xd7; 256]);
+    assert_eq!(upload.last(), Some(&0x38));
+}
+
 impl HostList {
     pub(super) fn deferred(&self) -> std::sync::MutexGuard<'_, Deferred> {
         self.deferred.lock().unwrap_or_else(|e| e.into_inner())
@@ -349,7 +390,7 @@ impl HostList {
     }
 
     pub(crate) fn defer_fill(&self, dst: *mut u8, src: *const u8, len: usize, from: StepFrom) {
-        let src = crate::memory::streamed::card_pieces::readable(src as u64, len as u64, crate::memory::streamed::card_pieces::Reader::Fill) as *const u8;
+        let src = fill_source(src, len);
         let mut deferred = self.deferred();
         if deferred.at_close.hold(dst as usize, src as usize, len, from) {
             return;
@@ -526,20 +567,8 @@ impl HostList {
                     len
                 }
                 &Step::Fill(dst, src, len, made) => {
-                    #[cfg(feature = "diagnostics")]
-                    {
-                        add(C::Copies, 1);
-                        add(C::CopyBytes, len as u64);
-                    }
-                    #[cfg(not(feature = "diagnostics"))]
-                    let _ = made;
                     let _phase = crate::diag::vm_calls::enter_phase(crate::diag::vm_calls::SubmissionPhase::Steps);
-                    let read = crate::memory::safe_copy::step();
-                    copy_mapped(dst as *mut u8, src as *const u8, len, false);
-                    crate::host::fill_way(crate::host::FILL_ON_CPU);
-                    #[cfg(feature = "diagnostics")]
-                    crate::memory::safe_copy::count_step(made, read.how(), len);
-                    drop(read);
+                    fill_upload(dst as *mut u8, src as *const u8, len, made);
                     len
                 }
                 Step::Refresh(shadow, address, len, ask) => {

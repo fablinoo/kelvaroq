@@ -81,7 +81,7 @@ pub(crate) use behind_flights::{CARD_CONSTANTS, CONSTANTS_IN_PLACE};
 pub(crate) use capabilities::log as log_capabilities;
 pub(crate) use clock::{long_ago, moment, note_used, now_ms, now_us, tick};
 pub(crate) use copy_queue::{CopyClass, CopyLent, CopyUp, copy_pieces, execute_timed, presenting};
-pub(crate) use deferred::StepFrom;
+pub(crate) use deferred::{StepFrom, snapshot_footprint};
 pub(crate) use flights::{
     flights_write, flights_write_only, late, late_met, late_signal, settle_for_fence,
 };

@@ -331,6 +331,9 @@ impl State {
                 #[cfg(feature = "diagnostics")]
                 crate::diag::null_views::count_null_root(stage.shader.stage, &stage.shader.hash);
             }
+            if compute {
+                self.note_hair_colours(&stage.shader.hash);
+            }
             #[cfg(feature = "diagnostics")]
             if stage.plan.lists {
                 self.trace_diffuse(list, stage, compute);

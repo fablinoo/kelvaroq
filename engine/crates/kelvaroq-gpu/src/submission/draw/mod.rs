@@ -20,6 +20,7 @@ mod constants;
 mod diffuse_views;
 mod entries;
 mod fixed_states;
+mod hair_colour;
 mod heap;
 mod indirect;
 mod interior;

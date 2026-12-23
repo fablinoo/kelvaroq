@@ -1075,7 +1075,17 @@ extern "system" fn copy_texture_region(
             let Some(source) = list.footprint_source(host, bytes, src.footprint.row_pitch()) else {
                 return;
             };
-            list.defer_fill(source.data, data, bytes as usize, crate::host::StepFrom::FillFootprint);
+            // The title repacks hair colours every frame. By submission the
+            // same CPU rows can already belong to different characters.
+            if dst.kind == 0 && crate::textures::resource::is_hair_colour(dst.resource) {
+                crate::host::snapshot_footprint(source.data, data, bytes as usize);
+                static FIRST: std::sync::Once = std::sync::Once::new();
+                FIRST.call_once(|| {
+                    tracing::info!(bytes, "hair colours: captured texture upload at recording");
+                });
+            } else {
+                list.defer_fill(source.data, data, bytes as usize, crate::host::StepFrom::FillFootprint);
+            }
             (source.buffer, source.offset)
         };
         from.resource = buffer.as_raw().cast_const().cast();
