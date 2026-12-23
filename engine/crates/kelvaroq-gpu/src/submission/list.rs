@@ -1273,9 +1273,23 @@ pub(crate) fn copy_into_block(
             tracing::warn!(subresource, "readback item alias has no defined contents");
             return false;
         }
-        let bracket = block_copy_bracket(texture, subresource, layout, readback_bracket());
-        let order = readback_order::for_layout(layout);
-        block_copy_said(texture, subresource, layout, bracket.is_some());
+        // The photo draw can be recorded before the list that puts its
+        // target into RT layout, even though the transition runs first.
+        // Consult this list's last use before marking it as COPY_SOURCE.
+        let capture = pending.as_ref().map(|p| p.capture()).unwrap_or(crate::memory::copy_back::photo::Capture::Other);
+        let mut actual = layout;
+        if capture != crate::memory::copy_back::photo::Capture::Other && !source.aliased() && subresource == 0 {
+            use crate::submission::barriers::{LAYOUT_COMMON, LAYOUT_GENERIC_READ, LAYOUT_RENDER_TARGET};
+            let last = list.last_use(&copy);
+            let stated = !list.stated_of(&copy).is_empty();
+            if matches!(layout, LAYOUT_COMMON | LAYOUT_GENERIC_READ) && capture.drawn_here(last, stated) {
+                actual = LAYOUT_RENDER_TARGET;
+            }
+            tracing::info!(?capture, ?last, stated, layout, actual, "phone capture: synchronized readback");
+        }
+        let bracket = block_copy_bracket(texture, subresource, actual, readback_bracket());
+        let order = readback_order::for_layout(actual);
+        block_copy_said(texture, subresource, actual, bracket.is_some());
         if let Some(item) = &pending {
             use crate::presentation::framegen::dlssfg;
             let recent = crate::memory::copy_back::origin::recent(&copy);

@@ -115,6 +115,14 @@ impl ResourceDesc {
     pub(crate) fn samples(&self) -> u32 {
         self.sample_count
     }
+
+    pub(crate) fn phone_capture(&self) -> crate::memory::copy_back::photo::Capture {
+        use crate::memory::copy_back::photo::Capture;
+        if self.dimension != 3 || self.depth_or_array_size != 1 || self.mip_levels > 1 || self.sample_count > 1 {
+            return Capture::Other;
+        }
+        Capture::select([self.width, u64::from(self.height)], self.format, self.flags, matches!(self.layout, 1 | 0x100))
+    }
 }
 
 #[repr(C)]
