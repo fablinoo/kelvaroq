@@ -12,6 +12,7 @@ use crate::host::{Host, HostList};
 use crate::textures::resource::HostTexture;
 
 pub mod buffers;
+pub(crate) mod photo;
 pub(crate) mod item;
 pub(crate) mod origin;
 pub(crate) mod readbacks;

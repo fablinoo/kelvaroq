@@ -388,6 +388,7 @@ pub(super) fn ran(k: &Kept, frame: u64) {
 pub struct ItemSource {
     source: super::source::Source,
     copy: Arc<HostTexture>,
+    capture: super::photo::Capture,
 }
 
 pub fn item_source(resource: usize) -> Option<ItemSource> {
@@ -401,7 +402,8 @@ pub fn item_source(resource: usize) -> Option<ItemSource> {
         && desc.samples() <= 1
         && let Some((source, copy)) = super::source::Source::for_item(this)
     {
-        return Some(ItemSource { source, copy });
+        let capture = if source.aliased() { super::photo::Capture::Other } else { desc.phone_capture() };
+        return Some(ItemSource { source, copy, capture });
     }
     if super::item::enabled() {
         tracing::info!(texture = %crate::textures::resource::shape(this), "readback item uses guest memory");
@@ -416,7 +418,7 @@ pub fn item_block(
     pitch: u32,
     size: u32,
 ) -> Result<usize, &'static str> {
-    let ItemSource { source, copy } = item;
+    let ItemSource { source, copy, capture } = item;
     let host = crate::host::host().ok_or("no host")?;
     let d = unsafe { copy.texture.GetDesc() };
     let mips = u32::from(d.MipLevels).max(1);
@@ -445,7 +447,17 @@ pub fn item_block(
     add(MADE_BY + Case::Item as usize, 1);
     add(MADE_BYTES_BY + Case::Item as usize, block.size);
     add(ITEMS, 1);
-    let visibility = super::item::Visibility::new(&block.buffer, footprint.Footprint, rows, row_bytes);
+    let capture = if capture.enabled() && level == 0 && slice == 0
+        && d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        && d.MipLevels == 1 && d.DepthOrArraySize == 1 && d.SampleDesc.Count == 1
+        && d.Width == 960 && d.Height == 536 && d.Format.0 == 28 && d.Flags.0 & 3 == 1
+        && rows == 536 && row_bytes == 3840 && footprint.Footprint.RowPitch == 3840
+    {
+        capture
+    } else {
+        super::photo::Capture::Other
+    };
+    let visibility = super::item::Visibility::new(&block.buffer, footprint.Footprint, rows, row_bytes, capture);
     kept_mut().items.insert(data, ItemBlock { block, visibility, source, subresource, footprint, rows });
     Ok(data)
 }

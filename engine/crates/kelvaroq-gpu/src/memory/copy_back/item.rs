@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use super::photo::Capture;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -37,8 +38,12 @@ pub(super) fn enabled() -> bool {
     mode() != Mode::Off
 }
 
+// Only consult the readback table when at least one phone item exists
+// or the user has explicitly requested synchronization for all items.
+static PHOTOS: AtomicU64 = AtomicU64::new(0);
+
 pub fn with_item_read<T>(data: usize, bytes: usize, read: impl FnOnce() -> T) -> Option<T> {
-    if enabled()
+    if (enabled() || PHOTOS.load(Relaxed) != 0)
         && let Some((item, size)) = super::buffers::item_visibility(data)
     {
         return item.read(bytes as u64 <= size, read);
@@ -77,6 +82,7 @@ impl State {
 
 pub(crate) struct Visibility {
     id: u64,
+    capture: Capture,
     buffer: ID3D12Resource,
     footprint: D3D12_SUBRESOURCE_FOOTPRINT,
     rows: u32,
@@ -85,15 +91,24 @@ pub(crate) struct Visibility {
     done: Condvar,
 }
 
+impl Drop for Visibility {
+    fn drop(&mut self) {
+        if self.capture != Capture::Other {
+            PHOTOS.fetch_sub(1, Relaxed);
+        }
+    }
+}
+
 impl Visibility {
     pub(super) fn new(
         buffer: &ID3D12Resource,
         footprint: D3D12_SUBRESOURCE_FOOTPRINT,
         rows: u32,
         row_bytes: u64,
+        capture: Capture,
     ) -> Option<Arc<Self>> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        if !enabled() {
+        if !enabled() && capture == Capture::Other {
             return None;
         }
         let id = NEXT.fetch_add(1, Relaxed);
@@ -107,8 +122,12 @@ impl Visibility {
             row_bytes,
             "readback item allocated"
         );
+        if capture != Capture::Other {
+            PHOTOS.fetch_add(1, Relaxed);
+        }
         Some(Arc::new(Self {
             id,
+            capture,
             buffer: buffer.clone(),
             footprint,
             rows,
@@ -225,6 +244,10 @@ pub(crate) struct Pending {
 }
 
 impl Pending {
+    pub(crate) fn capture(&self) -> Capture {
+        self.item.capture
+    }
+
     pub(crate) fn id(&self) -> u64 {
         self.item.id
     }
